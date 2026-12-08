@@ -10,6 +10,10 @@ export const MODEL_URL = `${import.meta.env.BASE_URL}models/Girl_Glasses_Rigged_
 
 /** Ground speed of the Walk clip at timeScale 1 (leg 0.42 × ±29° swing, 1 s cycle). */
 const WALK_SPEED = 0.8
+/** She never travels faster than her legs can carry her (feet stay planted). */
+const MAX_SPEED = WALK_SPEED * 1.9
+/** How quickly she speeds up / slows down (units/s²): no instant starts or stops. */
+const ACCEL = 3.2
 /** Where the Blink clip's first blink happens (s) — used to blink on demand. */
 const BLINK_AT = 0.62
 const LOOK = { yaw: 0.7, up: 0.45, down: 0.35 } // radians
@@ -156,6 +160,7 @@ export function Character({ onReady }: { onReady?: () => void }) {
     pos: new THREE.Vector2(),
     prev: new THREE.Vector2(),
     speed: 0,
+    vel: new THREE.Vector2(),
     walkW: 0,
     yaw: 0,
     stage: 0,
@@ -269,28 +274,64 @@ export function Character({ onReady }: { onReady?: () => void }) {
     // intro walk-in: the offset shrinks at a natural walking pace
     if (s.started && s.intro > 0) s.intro = Math.max(0, s.intro - WALK_SPEED * 1.15 * dt * clamp(s.intro * 4, 0.35, 1))
 
-    // -- locomotion: follow the scroll path closely (no lag, no catch-up jumps) --------
+    // -- locomotion -----------------------------------------------------------------
+    // She *walks* to where the scroll says she should be: speed is capped at what her
+    // stride can cover and changes with a limited acceleration, and the Walk clip is
+    // timed to the ground she actually covers, so her feet never slide. On fast scrolls
+    // she lags a little and catches up on foot, like a person would.
+    // Phones (docked): the move into the corner badge is a camera move, not a walk,
+    // so there she follows directly and walks on the spot while you scroll.
     const gx = tx + s.intro
-    if (reduced) s.pos.set(gx, tz)
-    else if (s.started) {
-      s.pos.x = damp(s.pos.x, gx, 6, dt)
-      s.pos.y = damp(s.pos.y, tz, 6, dt)
-    }
-    const vx = (s.pos.x - s.prev.x) / dt
-    const vz = (s.pos.y - s.prev.y) / dt
-    s.prev.copy(s.pos)
-    s.speed = damp(s.speed, Math.hypot(vx, vz), 10, dt)
-    // docked (phones): she can't travel, so she walks on the spot while you scroll
+    const docking = !!(A.dock || B.dock)
     const dockW = lerp(A.dock ? 1 : 0, B.dock ? 1 : 0, f)
     s.dockW = dockW
     const scrollV = Math.abs(live.scrollVelocity)
+    let vx = 0
+    let vz = 0
+    if (reduced || !s.started) {
+      if (reduced) s.pos.set(gx, tz)
+      s.vel.set(0, 0)
+    } else if (docking) {
+      s.pos.x = damp(s.pos.x, gx, 6, dt)
+      s.pos.y = damp(s.pos.y, tz, 6, dt)
+      s.vel.set(0, 0)
+    } else {
+      const dx = gx - s.pos.x
+      const dz = tz - s.pos.y
+      const dist = Math.hypot(dx, dz)
+      // ease in to the spot: the speed that still lets her stop in time
+      const want = Math.min(MAX_SPEED, Math.sqrt(2 * ACCEL * 0.8 * dist), dist / Math.max(dt, 1e-3))
+      const wx = dist > 1e-5 ? (dx / dist) * want : 0
+      const wz = dist > 1e-5 ? (dz / dist) * want : 0
+      let ax = wx - s.vel.x
+      let az = wz - s.vel.y
+      const a = Math.hypot(ax, az)
+      const maxDv = ACCEL * dt
+      if (a > maxDv) {
+        ax *= maxDv / a
+        az *= maxDv / a
+      }
+      s.vel.x += ax
+      s.vel.y += az
+      s.pos.x += s.vel.x * dt
+      s.pos.y += s.vel.y * dt
+      if (dist < 0.002 && Math.hypot(s.vel.x, s.vel.y) < 0.05) {
+        s.pos.set(gx, tz)
+        s.vel.set(0, 0)
+      }
+      vx = s.vel.x
+      vz = s.vel.y
+    }
+    s.prev.copy(s.pos)
+    s.speed = Math.hypot(vx, vz)
     const tread = reduced ? 0 : dockW * smoothstep(scrollV, 60, 500)
-    s.walkW = damp(s.walkW, Math.max(smoothstep(s.speed, 0.05, 0.3), tread), 8, dt)
+    // fully walking as soon as she moves at all: no half-idle blend while travelling
+    s.walkW = damp(s.walkW, Math.max(smoothstep(s.speed, 0.02, 0.12), tread), 12, dt)
 
     // facing: toward travel (angled a little to camera so we still see her face),
     // back to the section's pose as she settles
     const restYaw = lerp(A.rotY, B.rotY, f)
-    if (s.speed > 0.06) {
+    if (s.speed > 0.06 && !docking) {
       const travel = Math.atan2(vx, vz)
       const toward = travel + angleDelta(travel, 0) * 0.25
       s.yaw = dampAngle(s.yaw, toward, 7, dt)
@@ -314,7 +355,8 @@ export function Character({ onReady }: { onReady?: () => void }) {
     rig.actions.Idle.setEffectiveWeight(base * (1 - s.walkW))
     rig.actions.Walk.setEffectiveWeight(base * s.walkW)
     rig.actions.Walk.setEffectiveTimeScale(
-      s.speed > 0.05 ? clamp(s.speed / WALK_SPEED, 0.6, 2.2) : clamp(scrollV / 900, 0.8, 1.6),
+      // stride matched to ground speed (feet planted); on the spot: paced by the scroll
+      s.speed > 0.02 ? clamp(s.speed / WALK_SPEED, 0.35, 1.9) : clamp(scrollV / 900, 0.8, 1.6),
     )
     // the one-shot that is playing (or easing out) gets the blend weight
     rig.actions.Wave.setEffectiveWeight(s.lastOne === 'Wave' ? s.oneW : 0)
