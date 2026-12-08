@@ -1,0 +1,146 @@
+@import 'tailwindcss';
+
+/* Outlined background words: Bricolage Grotesque ExtraBold with overlapping
+   contours merged (fonttools removeOverlaps), so the text stroke draws clean
+   letter outlines instead of the internal overlap lines the stock font shows. */
+@font-face {
+  font-family: 'Bricolage Outline';
+  font-weight: 800;
+  font-display: swap;
+  src: url('./assets/fonts/bricolage-outline-800.woff2') format('woff2');
+}
+
+@theme {
+  --color-ink-950: #18181b;
+  --color-ink-900: #1f1f23;
+  --color-ink-800: #2b2b30;
+  --color-ink-700: #3a3a41;
+  --color-ink-600: #55555e;
+  --color-sand-300: #f2b8a6;
+  --color-sand-400: #e8a090;
+  --color-sand-100: #fbe3da;
+  --color-cream: #f7ece6;
+  --color-muted: #c9bdb7;
+
+  --font-display: 'Bricolage Grotesque Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'DM Sans Variable', ui-sans-serif, system-ui, sans-serif;
+
+  --radius-blob: 2.25rem;
+}
+
+@layer base {
+  html {
+    background: var(--color-ink-900);
+    color: var(--color-cream);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  html.lenis,
+  html.lenis body {
+    height: auto;
+  }
+  .lenis.lenis-smooth {
+    scroll-behavior: auto !important;
+  }
+  body {
+    font-family: var(--font-sans);
+    background:
+      radial-gradient(120% 80% at 80% 0%, #2b2b30 0%, transparent 60%),
+      linear-gradient(180deg, #1f1f23 0%, #232327 40%, #2b2b30 100%);
+    background-attachment: fixed;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+  ::selection {
+    background: var(--color-sand-300);
+    color: var(--color-ink-900);
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-sand-300);
+    outline-offset: 3px;
+    border-radius: 0.6rem;
+  }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+}
+
+@layer components {
+  .outline-word {
+    font-family: 'Bricolage Outline', var(--font-display);
+    font-weight: 800;
+    line-height: 0.85;
+    letter-spacing: -0.04em;
+    color: transparent;
+    -webkit-text-stroke: 1.5px rgb(242 184 166 / 0.22);
+    white-space: nowrap;
+    user-select: none;
+  }
+  .glass {
+    background: rgb(31 31 35 / 0.55);
+    backdrop-filter: blur(14px) saturate(120%);
+    -webkit-backdrop-filter: blur(14px) saturate(120%);
+    border: 1px solid rgb(247 236 230 / 0.08);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    padding: 0.4rem 0.9rem;
+    font-size: 0.9rem;
+    border: 1px solid rgb(242 184 166 / 0.35);
+    color: var(--color-cream);
+    background: rgb(242 184 166 / 0.06);
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    border-radius: 999px;
+    padding: 0.85rem 1.4rem;
+    font-weight: 600;
+    transition:
+      transform 0.25s ease,
+      background-color 0.25s ease,
+      box-shadow 0.25s ease;
+  }
+  .btn-primary {
+    background: var(--color-sand-300);
+    color: var(--color-ink-900);
+    box-shadow: 0 10px 30px -10px rgb(242 184 166 / 0.6);
+  }
+  .btn-primary:hover {
+    background: var(--color-sand-100);
+    transform: translateY(-2px);
+  }
+  .btn-ghost {
+    border: 1px solid rgb(247 236 230 / 0.25);
+    color: var(--color-cream);
+  }
+  .btn-ghost:hover {
+    border-color: var(--color-sand-300);
+    color: var(--color-sand-300);
+    transform: translateY(-2px);
+  }
+  .eyebrow {
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--color-sand-300);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
