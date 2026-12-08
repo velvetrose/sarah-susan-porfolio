@@ -37,7 +37,10 @@ export function detectRenderMode(): RenderMode {
   const mobile = isCoarsePointer()
 
   if (!hasWebGL2() || saveData || slowNet) return 'poster'
-  if (cores <= 2 || mem <= 2) return 'poster'
-  if (mobile && (cores < 6 || mem < 4)) return 'poster'
+  // Only genuinely weak devices get the poster. Safari (every iPhone/iPad) hides
+  // deviceMemory and under-reports cores for privacy, so a low core count alone
+  // must not count against it: that sent all iPhones to the static poster.
+  if (cores <= 1) return 'poster'
+  if (n.deviceMemory !== undefined && (mem <= 2 || (mobile && mem < 3))) return 'poster'
   return '3d'
 }
