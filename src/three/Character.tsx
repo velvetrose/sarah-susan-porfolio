@@ -25,7 +25,7 @@ const LOOK = { yaw: 0.7, up: 0.45, down: 0.35 } // radians
  * clear of the head. Directions are in character space (+Y up, +Z toward the
  * viewer, her right arm on -X). The rest of the body keeps the baked Wave.
  */
-const WAVE_POSE = {
+export const WAVE_POSE = {
   upper: new THREE.Vector3(-0.88, 0.08, 0.48).normalize(),
   fore: new THREE.Vector3(-0.5, 1, 0.45),
   swing: 0.3, // side-to-side amplitude of the forearm (never tips in toward the head)
@@ -65,7 +65,7 @@ function rotateBoneWorld(bone: THREE.Object3D, r: THREE.Quaternion) {
 const aimFrom = new THREE.Vector3()
 const aimTo = new THREE.Vector3()
 /** Rotate `bone` (in world space) so the direction bone→child points along `dir`, blended by `w`. */
-function aimBone(bone: THREE.Object3D, child: THREE.Object3D, dir: THREE.Vector3, w: number) {
+export function aimBone(bone: THREE.Object3D, child: THREE.Object3D, dir: THREE.Vector3, w: number) {
   bone.getWorldPosition(aimFrom)
   child.getWorldPosition(aimTo)
   aimTo.sub(aimFrom).normalize()

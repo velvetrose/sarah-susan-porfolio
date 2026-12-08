@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
 import { useGLTF } from '@react-three/drei'
 import * as THREE from 'three'
-import { MODEL_URL } from './Character'
+import { MODEL_URL, WAVE_POSE, aimBone } from './Character'
 
 function Pose({ onReady }: { onReady: (gl: THREE.WebGLRenderer) => void }) {
   const { scene, animations } = useGLTF(MODEL_URL, false, true)
@@ -31,6 +31,16 @@ function Pose({ onReady }: { onReady: (gl: THREE.WebGLRenderer) => void }) {
     mixer.clipAction(clip).play()
     mixer.setTime(1.25)
     scene.rotation.y = -0.22
+    scene.updateMatrixWorld(true)
+    // the same procedural waving arm the live site uses (elbow out, hand clear of the hair)
+    const bone = (n: string) => scene.getObjectByName(n) ?? scene.getObjectByName(n.replace('R', '.R'))!
+    const [upper, lower, hand] = ['UpperArmR', 'LowerArmR', 'HandR'].map(bone)
+    const q = scene.getWorldQuaternion(new THREE.Quaternion())
+    aimBone(upper, lower, WAVE_POSE.upper.clone().applyQuaternion(q), 1)
+    const fore = new THREE.Vector3(WAVE_POSE.fore.x + 0.12, WAVE_POSE.fore.y, WAVE_POSE.fore.z).normalize()
+    aimBone(lower, hand, fore.applyQuaternion(q), 1)
+    hand.quaternion.slerp(new THREE.Quaternion(), 0.6)
+    hand.updateMatrixWorld(true)
   }, [scene, animations])
   useEffect(() => {
     camera.position.set(0, 0.55, 2.5)
