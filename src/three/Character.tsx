@@ -8,12 +8,13 @@ import { HERO_INDEX, getStages, readStage, type Clip } from './stages'
 
 export const MODEL_URL = `${import.meta.env.BASE_URL}models/Girl_Glasses_Rigged_v5.glb`
 
-/** Ground speed of the Walk clip at timeScale 1 (leg 0.42 × ±29° swing, 1 s cycle). */
+/** Rough ground speed of the Walk clip at timeScale 1 (the exact per-phase speed is measured from the clip at load). */
 const WALK_SPEED = 0.8
 /** She never travels faster than her legs can carry her (feet stay planted). */
 const MAX_SPEED = WALK_SPEED * 1.9
 /** How quickly she speeds up / slows down (units/s²): no instant starts or stops. */
 const ACCEL = 3.2
+const GAIT_N = 120
 /** Where the Blink clip's first blink happens (s) — used to blink on demand. */
 const BLINK_AT = 0.62
 const LOOK = { yaw: 0.7, up: 0.45, down: 0.35 } // radians
@@ -147,13 +148,54 @@ export function Character({ onReady }: { onReady?: () => void }) {
     }
     // Idle + Walk always run; their weights are blended every frame by speed,
     // so there is never a hard switch between clips.
+    // (the looping clips are started in an effect below, so they survive remounts)
+    // Root motion for the Walk clip. Its legs swing like a pendulum, so the planted
+    // foot sweeps back fast mid-step and slowly at the ends. Sample how fast the
+    // planted foot moves at each point of the cycle; moving the body by exactly that
+    // much each frame keeps the foot locked to the floor (no sliding).
+    const gait = new Float32Array(GAIT_N)
+    {
+      const tmp = new THREE.AnimationMixer(scene)
+      const act = tmp.clipAction(clips.Walk).play()
+      const dur = clips.Walk.duration
+      const v = new THREE.Vector3()
+      const foot = (bone: THREE.Bone) => {
+        bone.getWorldPosition(v)
+        scene.worldToLocal(v).multiply(scene.scale)
+        return [v.y, v.z] as const
+      }
+      const L: (readonly [number, number])[] = []
+      const R: (readonly [number, number])[] = []
+      for (let i = 0; i <= GAIT_N; i++) {
+        tmp.setTime((i / GAIT_N) * dur)
+        scene.updateMatrixWorld(true)
+        L.push(foot(bones.FootL))
+        R.push(foot(bones.FootR))
+      }
+      for (let i = 0; i < GAIT_N; i++) {
+        // the foot sweeping backward is the one on the floor (the other swings forward;
+        // it barely lifts, so height can't tell them apart)
+        const back = Math.max(-(L[i + 1][1] - L[i][1]), -(R[i + 1][1] - R[i][1]))
+        gait[i] = Math.max(0, back / (dur / GAIT_N))
+      }
+      act.stop()
+      tmp.uncacheRoot(scene)
+    }
+    const gaitMean = gait.reduce((a, b) => a + b, 0) / GAIT_N || WALK_SPEED
+    if (import.meta.env.DEV) (window as unknown as { __rig: unknown }).__rig = { bones, THREE, gaitMean, actions, mixer }
+    return { b, rest, mixer, actions, gait, gaitMean }
+  }, [scene, animations])
+
+  // Start the looping clips here, not in useMemo: an effect's cleanup stops every
+  // action, and React can run cleanup + effect again on the same rig (Strict Mode,
+  // fast refresh). Starting them in the memo left her with frozen legs after that.
+  useEffect(() => {
+    const { actions, mixer } = rig
     actions.Blink.play()
     actions.Idle.play()
     actions.Walk.play().setEffectiveWeight(0)
-    return { b, rest, mixer, actions }
-  }, [scene, animations])
-
-  useEffect(() => () => void rig.mixer.stopAllAction(), [rig])
+    return () => void mixer.stopAllAction()
+  }, [rig])
 
   // ---- per-frame state ----------------------------------------------------------
   const st = useRef({
@@ -161,6 +203,7 @@ export function Character({ onReady }: { onReady?: () => void }) {
     prev: new THREE.Vector2(),
     speed: 0,
     vel: new THREE.Vector2(),
+    cadence: 0, // Walk clip timeScale; ground speed comes from it via root motion
     walkW: 0,
     yaw: 0,
     stage: 0,
@@ -291,56 +334,58 @@ export function Character({ onReady }: { onReady?: () => void }) {
     if (reduced || !s.started) {
       if (reduced) s.pos.set(gx, tz)
       s.vel.set(0, 0)
+      s.cadence = 0
     } else if (docking) {
       s.pos.x = damp(s.pos.x, gx, 6, dt)
       s.pos.y = damp(s.pos.y, tz, 6, dt)
       s.vel.set(0, 0)
+      s.cadence = 0
     } else {
+      // pick a cadence that gets her there (eases in to the stop), change it gently,
+      // then let root motion move her: body travel == planted-foot sweep.
       const dx = gx - s.pos.x
       const dz = tz - s.pos.y
       const dist = Math.hypot(dx, dz)
-      // ease in to the spot: the speed that still lets her stop in time
-      const want = Math.min(MAX_SPEED, Math.sqrt(2 * ACCEL * 0.8 * dist), dist / Math.max(dt, 1e-3))
-      const wx = dist > 1e-5 ? (dx / dist) * want : 0
-      const wz = dist > 1e-5 ? (dz / dist) * want : 0
-      let ax = wx - s.vel.x
-      let az = wz - s.vel.y
-      const a = Math.hypot(ax, az)
-      const maxDv = ACCEL * dt
-      if (a > maxDv) {
-        ax *= maxDv / a
-        az *= maxDv / a
+      const wantSpeed = Math.min(MAX_SPEED, Math.sqrt(2 * ACCEL * 0.6 * dist))
+      const wantCad = dist < 0.004 ? 0 : clamp(wantSpeed / rig.gaitMean, 0.45, MAX_SPEED / rig.gaitMean)
+      const maxDc = ((ACCEL / rig.gaitMean) * dt)
+      s.cadence += clamp(wantCad - s.cadence, -maxDc * 1.5, maxDc)
+      if (s.cadence < 0.02) s.cadence = 0
+      const dur = rig.actions.Walk.getClip().duration
+      const ph = (((rig.actions.Walk.time % dur) + dur) % dur) / dur
+      const ground = rig.gait[Math.min(GAIT_N - 1, Math.floor(ph * GAIT_N))]
+      // walkW: the visible share of the Walk clip; the feet only plant that much
+      const step = Math.min(dist, ground * s.cadence * s.walkW * dt)
+      if (dist > 1e-5) {
+        s.vel.set(dx / dist, dz / dist) // heading (unit)
+        s.pos.x += (dx / dist) * step
+        s.pos.y += (dz / dist) * step
+        vx = (dx / dist) * (step / Math.max(dt, 1e-4))
+        vz = (dz / dist) * (step / Math.max(dt, 1e-4))
       }
-      s.vel.x += ax
-      s.vel.y += az
-      s.pos.x += s.vel.x * dt
-      s.pos.y += s.vel.y * dt
-      if (dist < 0.002 && Math.hypot(s.vel.x, s.vel.y) < 0.05) {
-        s.pos.set(gx, tz)
-        s.vel.set(0, 0)
-      }
-      vx = s.vel.x
-      vz = s.vel.y
+      if (dist < 0.004 && s.cadence === 0) s.pos.set(gx, tz)
     }
     s.prev.copy(s.pos)
     s.speed = Math.hypot(vx, vz)
     const tread = reduced ? 0 : dockW * smoothstep(scrollV, 60, 500)
     // fully walking as soon as she moves at all: no half-idle blend while travelling
-    s.walkW = damp(s.walkW, Math.max(smoothstep(s.speed, 0.02, 0.12), tread), 12, dt)
+    const moving = docking || reduced ? 0 : smoothstep(s.cadence, 0.05, 0.35)
+    s.walkW = damp(s.walkW, Math.max(moving, tread), 10, dt)
 
     // facing: toward travel (angled a little to camera so we still see her face),
     // back to the section's pose as she settles
     const restYaw = lerp(A.rotY, B.rotY, f)
-    if (s.speed > 0.06 && !docking) {
-      const travel = Math.atan2(vx, vz)
-      const toward = travel + angleDelta(travel, 0) * 0.25
+    // (root-motion speed dips at each footfall, so steer by cadence + heading, not speed)
+    if (s.cadence > 0.1 && !docking && !reduced) {
+      const travel = Math.atan2(s.vel.x, s.vel.y)
+      const toward = travel + angleDelta(travel, 0) * 0.1
       s.yaw = dampAngle(s.yaw, toward, 7, dt)
     } else s.yaw = reduced ? restYaw : dampAngle(s.yaw, restYaw, 4, dt)
 
     // -- arrival one-shots ---------------------------------------------------------------
     const nearest = Math.round(stage)
     if (s.lastArrived >= 0 && Math.abs(stage - s.lastArrived) > 0.5) s.lastArrived = -1
-    if (s.started && s.intro === 0 && s.speed < 0.05 && Math.abs(stage - nearest) < 0.06 && nearest !== s.lastArrived) {
+    if (s.started && s.intro === 0 && s.cadence === 0 && s.speed < 0.05 && Math.abs(stage - nearest) < 0.06 && nearest !== s.lastArrived) {
       s.lastArrived = nearest
       let clip = stages[nearest].arrive
       if (nearest === HERO_INDEX) clip = s.introWaved ? undefined : 'Wave'
@@ -355,8 +400,8 @@ export function Character({ onReady }: { onReady?: () => void }) {
     rig.actions.Idle.setEffectiveWeight(base * (1 - s.walkW))
     rig.actions.Walk.setEffectiveWeight(base * s.walkW)
     rig.actions.Walk.setEffectiveTimeScale(
-      // stride matched to ground speed (feet planted); on the spot: paced by the scroll
-      s.speed > 0.02 ? clamp(s.speed / WALK_SPEED, 0.35, 1.9) : clamp(scrollV / 900, 0.8, 1.6),
+      // travelling: cadence drives root motion; on the spot (phones): paced by the scroll
+      docking ? clamp(scrollV / 900, 0.8, 1.6) : Math.max(s.cadence, 0.001),
     )
     // the one-shot that is playing (or easing out) gets the blend weight
     rig.actions.Wave.setEffectiveWeight(s.lastOne === 'Wave' ? s.oneW : 0)
@@ -376,7 +421,11 @@ export function Character({ onReady }: { onReady?: () => void }) {
         walkW: +s.walkW.toFixed(2),
         oneShot: s.oneShot,
         oneW: +s.oneW.toFixed(2),
+        cad: +s.cadence.toFixed(2),
+        walkT: +rig.actions.Walk.time.toFixed(2),
+        walkWt: +rig.actions.Walk.getEffectiveWeight().toFixed(2),
       }
+    if (import.meta.env.DEV) (window as unknown as { __live: unknown }).__live = rig
 
     const g = group.current
     g.position.set(s.pos.x, 0, s.pos.y)
