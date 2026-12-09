@@ -29,9 +29,11 @@ export function Loader() {
         <div className="relative size-24">
           <div className="absolute inset-0 animate-[spin_3s_linear_infinite] rounded-[42%_58%_55%_45%/50%_45%_55%_50%] bg-sand-300/20" />
           <div className="absolute inset-3 animate-[spin_5s_linear_infinite_reverse] rounded-[55%_45%_40%_60%/45%_55%_45%_55%] bg-sand-300/40" />
-          <span className="absolute inset-0 grid place-items-center font-display text-2xl font-bold tabular-nums text-cream">
-            {progress}
-            <span className="text-sm text-sand-300">%</span>
+          <span className="absolute inset-0 flex items-center justify-center">
+            <span className="flex items-baseline gap-0.5 font-display font-bold leading-none tabular-nums text-cream">
+              <span className="text-2xl">{progress}</span>
+              <span className="text-sm text-sand-300">%</span>
+            </span>
           </span>
         </div>
         <div className="h-1.5 w-full overflow-hidden rounded-full bg-ink-700" aria-hidden>
